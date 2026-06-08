@@ -6,6 +6,7 @@ import sqlite3
 import secrets
 from datetime import datetime
 import os
+from fastapi.responses import HTMLResponse
 
 load_dotenv()
 
@@ -245,3 +246,132 @@ def ai_chat(data: ChatRequest, x_api_key: str = Header(None)):
 
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+    
+@app.get("/admin", response_class=HTMLResponse)
+def admin_panel():
+    return """
+<!DOCTYPE html>
+<html>
+<head>
+    <title>WestForge AI Admin</title>
+    <style>
+        body { font-family: Arial; background: #0f172a; color: white; padding: 30px; }
+        input, button { padding: 10px; margin: 5px; border-radius: 6px; border: none; }
+        button { cursor: pointer; background: #22c55e; color: black; font-weight: bold; }
+        table { width: 100%; margin-top: 20px; border-collapse: collapse; }
+        th, td { border: 1px solid #334155; padding: 10px; }
+        th { background: #1e293b; }
+        .danger { background: #ef4444; color: white; }
+        .enable { background: #3b82f6; color: white; }
+    </style>
+</head>
+<body>
+    <h1>WestForge AI Admin Panel</h1>
+
+    <input id="adminKey" placeholder="Admin key" type="password" />
+    <button onclick="loadKeys()">Load Keys</button>
+
+    <h2>Create API Key</h2>
+    <input id="name" placeholder="Name" />
+    <input id="limit" placeholder="Limit" type="number" value="50" />
+    <button onclick="createKey()">Create Key</button>
+
+    <h2>API Keys</h2>
+    <table>
+        <thead>
+            <tr>
+                <th>ID</th>
+                <th>Name</th>
+                <th>Key</th>
+                <th>Active</th>
+                <th>Usage</th>
+                <th>Limit</th>
+                <th>Actions</th>
+            </tr>
+        </thead>
+        <tbody id="keysTable"></tbody>
+    </table>
+
+<script>
+const api = "";
+
+function getAdminKey() {
+    return document.getElementById("adminKey").value;
+}
+
+async function loadKeys() {
+    const res = await fetch(api + "/admin/keys", {
+        headers: { "x-admin-key": getAdminKey() }
+    });
+
+    const data = await res.json();
+
+    if (!res.ok) {
+        alert(JSON.stringify(data));
+        return;
+    }
+
+    const table = document.getElementById("keysTable");
+    table.innerHTML = "";
+
+    data.forEach(k => {
+        table.innerHTML += `
+            <tr>
+                <td>${k.id}</td>
+                <td>${k.name}</td>
+                <td>${k.key}</td>
+                <td>${k.active}</td>
+                <td>${k.usage_count}</td>
+                <td>${k.usage_limit}</td>
+                <td>
+                    <button class="danger" onclick="disableKey(${k.id})">Disable</button>
+                    <button class="enable" onclick="enableKey(${k.id})">Enable</button>
+                </td>
+            </tr>
+        `;
+    });
+}
+
+async function createKey() {
+    const name = document.getElementById("name").value;
+    const limit = Number(document.getElementById("limit").value);
+
+    const res = await fetch(api + "/admin/create-key", {
+        method: "POST",
+        headers: {
+            "Content-Type": "application/json",
+            "x-admin-key": getAdminKey()
+        },
+        body: JSON.stringify({ name, limit })
+    });
+
+    const data = await res.json();
+
+    if (!res.ok) {
+        alert(JSON.stringify(data));
+        return;
+    }
+
+    alert("Created: " + data.api_key);
+    loadKeys();
+}
+
+async function disableKey(id) {
+    await fetch(api + `/admin/disable-key/${id}`, {
+        method: "POST",
+        headers: { "x-admin-key": getAdminKey() }
+    });
+    loadKeys();
+}
+
+async function enableKey(id) {
+    await fetch(api + `/admin/enable-key/${id}`, {
+        method: "POST",
+        headers: { "x-admin-key": getAdminKey() }
+    });
+    loadKeys();
+}
+</script>
+</body>
+</html>
+"""
