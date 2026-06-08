@@ -1,12 +1,21 @@
 from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel
+from dotenv import load_dotenv
 import requests
 import sqlite3
 import secrets
 from datetime import datetime
+import os
 
-app = FastAPI(title="WestForge AI API", version="1.0.0")
+load_dotenv()
 
+app = FastAPI(
+    title="WestForge AI API",
+    version="1.1.0"
+)
+
+ADMIN_KEY = os.getenv("ADMIN_KEY")
+MODEL_NAME = os.getenv("MODEL_NAME", "qwen2.5:3b")
 DB_PATH = "api_keys.db"
 
 
@@ -41,7 +50,12 @@ def init_db():
     conn.close()
 
 
-init_db()
+def check_admin_key(x_admin_key: str):
+    if not ADMIN_KEY:
+        raise HTTPException(status_code=500, detail="ADMIN_KEY is not configured")
+
+    if x_admin_key != ADMIN_KEY:
+        raise HTTPException(status_code=401, detail="Invalid admin key")
 
 
 def check_api_key(api_key: str):
@@ -79,13 +93,27 @@ def check_api_key(api_key: str):
     return name
 
 
+init_db()
+
+
 @app.get("/")
 def root():
-    return {"status": "online", "service": "WestForge AI API"}
+    return {
+        "status": "online",
+        "service": "WestForge AI API",
+        "model": MODEL_NAME
+    }
+
+
+@app.get("/health")
+def health():
+    return {"status": "healthy"}
 
 
 @app.post("/admin/create-key")
-def create_key(data: CreateKeyRequest):
+def create_key(data: CreateKeyRequest, x_admin_key: str = Header(None)):
+    check_admin_key(x_admin_key)
+
     new_key = "westforge-ai-" + secrets.token_hex(12)
 
     conn = db()
@@ -110,7 +138,9 @@ def create_key(data: CreateKeyRequest):
 
 
 @app.get("/admin/keys")
-def list_keys():
+def list_keys(x_admin_key: str = Header(None)):
+    check_admin_key(x_admin_key)
+
     conn = db()
     cur = conn.cursor()
 
@@ -137,7 +167,9 @@ def list_keys():
 
 
 @app.post("/admin/disable-key/{key_id}")
-def disable_key(key_id: int):
+def disable_key(key_id: int, x_admin_key: str = Header(None)):
+    check_admin_key(x_admin_key)
+
     conn = db()
     cur = conn.cursor()
 
@@ -153,7 +185,9 @@ def disable_key(key_id: int):
 
 
 @app.post("/admin/enable-key/{key_id}")
-def enable_key(key_id: int):
+def enable_key(key_id: int, x_admin_key: str = Header(None)):
+    check_admin_key(x_admin_key)
+
     conn = db()
     cur = conn.cursor()
 
@@ -175,29 +209,39 @@ def ai_chat(data: ChatRequest, x_api_key: str = Header(None)):
 
     user_name = check_api_key(x_api_key)
 
-    response = requests.post(
-        "http://localhost:11434/api/chat",
-        json={
-            "model": "qwen2.5:3b",
-            "messages": [
-                {
-                    "role": "system",
-                    "content": "You are WestForge AI Assistant. Answer clearly and helpfully."
-                },
-                {
-                    "role": "user",
-                    "content": data.message
-                }
-            ],
-            "stream": False
-        },
-        timeout=120
-    )
+    try:
+        response = requests.post(
+            "http://localhost:11434/api/chat",
+            json={
+                "model": MODEL_NAME,
+                "messages": [
+                    {
+                        "role": "system",
+                        "content": (
+                            "You are WestForge AI Assistant. "
+                            "Answer clearly and helpfully. "
+                            "Respond in the same language as the user."
+                        )
+                    },
+                    {
+                        "role": "user",
+                        "content": data.message
+                    }
+                ],
+                "stream": False
+            },
+            timeout=120
+        )
 
-    result = response.json()
+        response.raise_for_status()
+        result = response.json()
 
-    return {
-        "success": True,
-        "user": user_name,
-        "answer": result["message"]["content"]
-    }
+        return {
+            "success": True,
+            "user": user_name,
+            "model": MODEL_NAME,
+            "answer": result["message"]["content"]
+        }
+
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
